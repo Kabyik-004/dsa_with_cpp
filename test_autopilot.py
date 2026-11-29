@@ -245,6 +245,28 @@ class PublicationTests(unittest.TestCase):
         with self.fail_git("push"):
             self.assertEqual(self.check_recovery(), expected)
 
+    def test_first_run_publishes_and_second_run_skips_generation(self):
+        publication.PENDING.unlink()
+        with ExitStack() as stack:
+            for name in ("STATE", "PENDING", "HISTORY", "LAST_SUCCESS"):
+                stack.enter_context(patch.object(autopilot, name, getattr(publication, name)))
+            stack.enter_context(patch.object(autopilot, "RETRY", publication.STATE / "retry.json"))
+            stack.enter_context(patch.object(autopilot, "setup_logging"))
+            stack.enter_context(patch.object(autopilot, "preflight"))
+            generate = stack.enter_context(patch.object(autopilot, "generate_problem", return_value=FILES))
+            stack.enter_context(patch.object(autopilot, "independent_review",
+                                             return_value=("0", b"2\n", "0")))
+            check = stack.enter_context(patch.object(validation, "isolated_output", return_value="0"))
+            extra = stack.enter_context(patch.object(autopilot, "isolated_output", return_value="0"))
+            self.assertEqual(autopilot.execute_once(), 0)
+            self.assertEqual(autopilot.execute_once(), 0)
+            generate.assert_called_once()
+            check.assert_called_once_with(FILES["solution.cpp"], FILES["input.txt"])
+            extra.assert_called_once_with(FILES["solution.cpp"], b"2\n")
+        self.assertEqual(self.git("rev-list", "--count", "HEAD"), "2")
+        self.assertEqual(publication.remote_tip(),
+                         runtime.load_json(publication.LAST_SUCCESS, {})["commit"])
+
     def check_recovery(self):
         journal = runtime.load_json(publication.PENDING, None)
         head = publication.publish(journal)
