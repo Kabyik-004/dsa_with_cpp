@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import ExitStack
 import datetime as dt
 import logging
 from logging.handlers import RotatingFileHandler
+import os
 import tempfile
 import time
 from pathlib import Path
@@ -13,7 +15,7 @@ from generation import describe, generate_problem, independent_review
 from publication import git, publish, ready_to_generate, remote_tip, stage_publication, verify_checkout
 from runtime import HISTORY, LAST_SUCCESS, LOGS, PENDING, RETRY, STATE
 from runtime import load_json, now, read_time, run_lock, save_json
-from validation import isolated_output, preflight, validate
+from validation import isolated_output, preflight, scheduled_desktop, validate
 
 
 def setup_logging():
@@ -44,8 +46,8 @@ def retry_waiting(retry):
     return now() < read_time(retry["after"])
 
 
-def execute_once(force=False):
-    with run_lock(STATE / "autopilot.lock") as acquired:
+def execute_once(force=False, scheduled=False):
+    with run_lock(STATE / "autopilot.lock") as acquired, ExitStack() as resources:
         if not acquired:
             return 0
         setup_logging()
@@ -63,6 +65,8 @@ def execute_once(force=False):
                 save_json(RETRY, {"after": (now() + dt.timedelta(minutes=15)).isoformat()})
                 history = load_json(HISTORY, [])
                 base = ready_to_generate()
+                if scheduled:
+                    resources.enter_context(scheduled_desktop())
                 preflight()
                 # Persist the credit cooldown before starting. Restarts cannot
                 # repeatedly trigger Copilot if the workstation crashes.
@@ -98,6 +102,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--force", action="store_true", help="Bypass the schedule and retry guard once.")
     mode.add_argument("--daemon", action="store_true", help="Check every five minutes.")
+    mode.add_argument("--scheduled", action="store_true", help="Check once and manage the local Docker Desktop instance.")
     mode.add_argument("--preflight", action="store_true", help="Probe the isolated compiler without using Copilot.")
     mode.add_argument("--check-deployment", action="store_true", help="Check the sandbox and a confirmed publication.")
     args = parser.parse_args()
@@ -118,8 +123,10 @@ def main():
             print(str(exc))
             return 1
     if not args.daemon:
-        result = execute_once(args.force)
-        if result:
+        if args.scheduled:
+            os.environ["DOCKER_CONTEXT"] = "desktop-linux"
+        result = execute_once(args.force, scheduled=args.scheduled)
+        if result and not args.scheduled:
             print("AutoPilot failed. See logs/autopilot.log.")
         return result
     while True:

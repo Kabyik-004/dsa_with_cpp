@@ -1,10 +1,56 @@
 """Compile and run untrusted C++ in a disposable, offline Linux container."""
 import base64
+from contextlib import contextmanager
+import json
+import logging
+import os
 import uuid
 
 from runtime import run
 
 IMAGE = "gcc:14-bookworm"
+
+
+def stop_idle_desktop():
+    containers = run(["docker", "--context", "desktop-linux", "ps", "-q"])
+    if containers.returncode or containers.stdout.strip():
+        logging.info("Docker Desktop remains open because the container list is unavailable or nonempty.")
+        return
+    stopped = run(["docker", "desktop", "stop", "--timeout", "60"], timeout=65)
+    if stopped.returncode:
+        raise RuntimeError("Docker Desktop did not stop.")
+    running = run(["wsl", "--list", "--running", "--quiet"])
+    if running.returncode:
+        raise RuntimeError("Could not check which WSL distributions are running.")
+    if "docker-desktop" in running.stdout.replace("\x00", "").splitlines():
+        terminated = run(["wsl", "--terminate", "docker-desktop"])
+        if terminated.returncode:
+            raise RuntimeError("Could not stop Docker's WSL distribution.")
+    logging.info("Stopped Docker Desktop and released its WSL distribution.")
+
+
+@contextmanager
+def scheduled_desktop():
+    if os.name != "nt":
+        raise RuntimeError("Scheduled Docker Desktop management requires Windows.")
+    status = run(["docker", "desktop", "status", "--format", "json"])
+    if status.returncode:
+        raise RuntimeError("Could not identify Docker Desktop's state.")
+    started_here = json.loads(status.stdout)["Status"] == "stopped"
+    try:
+        if started_here:
+            started = run(["docker", "desktop", "start", "--timeout", "120"], timeout=125)
+            if started.returncode:
+                raise RuntimeError("Docker Desktop did not start.")
+        yield
+    finally:
+        if started_here:
+            try:
+                stop_idle_desktop()
+            except (RuntimeError, OSError) as exc:
+                logging.error("Docker Desktop cleanup failed. %s", exc)
+
+
 # Only the trusted driver is passed to the shell. Program source and input travel via stdin.
 DRIVER = r"""
 set -eu

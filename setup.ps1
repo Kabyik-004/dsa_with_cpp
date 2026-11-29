@@ -49,13 +49,14 @@ try {
         }
         $script = Join-Path $PSScriptRoot 'autopilot.py'
         $user = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
-        $action = New-ScheduledTaskAction -Execute $pythonw -Argument "`"$script`" --daemon" -WorkingDirectory $PSScriptRoot
-        $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
+        $action = New-ScheduledTaskAction -Execute $pythonw -Argument "`"$script`" --scheduled" -WorkingDirectory $PSScriptRoot
+        $login = New-ScheduledTaskTrigger -AtLogOn -User $user
+        $periodic = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) `
+            -RepetitionInterval (New-TimeSpan -Minutes 5)
         $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
         $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew `
-            -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) `
-            -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 5)
-        Register-ScheduledTask -TaskName $taskName -TaskPath '\' -Action $action -Trigger $trigger `
+            -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 1)
+        Register-ScheduledTask -TaskName $taskName -TaskPath '\' -Action $action -Trigger $login,$periodic `
             -Principal $principal -Settings $settings -Description 'Publish one validated DSA problem when due.' -Force | Out-Null
         Start-ScheduledTask -TaskName $taskName -TaskPath '\'
     }

@@ -24,8 +24,8 @@ check publishes one problem for the current date.
 3. Install [Docker Desktop for Windows](https://docs.docker.com/desktop/setup/install/windows-install/)
    with its WSL 2 Linux backend if it is missing. Windows can require
    administrator approval and a restart to enable WSL 2. Complete Docker
-   Desktop onboarding and enable **Start Docker Desktop when you sign in**
-   in its settings. The compiler lives in the Docker image, so a host
+   Desktop onboarding and leave **Start Docker Desktop when you sign in**
+   off to let AutoPilot start Docker on demand. The compiler lives in the Docker image, so a host
    compiler installation is optional.
 4. Pull the compiler image once and test the isolated runner. These
    commands use zero Copilot generations.
@@ -50,10 +50,12 @@ check publishes one problem for the current date.
    Get-ScheduledTaskInfo -TaskName 'DSA AutoPilot'
    ```
 
-The login task runs as the current user with limited privileges, uses
-pythonw.exe, and ignores overlapping Scheduler starts. It works on AC or
-battery. Docker must use Linux containers. If Docker becomes ready after
-login, the next eligible retry resumes automatically.
+The task runs one check at sign-in and every five minutes while signed in.
+It uses pythonw.exe with limited privileges, works on AC or battery, and ignores
+overlapping starts. A due generation run starts Docker Desktop's Linux engine
+if needed. When the run ends, it closes the Docker instance it started if no
+containers are running and releases Docker's WSL distribution. Each check exits
+and Windows Task Scheduler handles the next launch.
 
 ## Manual and scheduled operation
 
