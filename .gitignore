@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+state/last_success.json
+logs/*.log
+problems/*/solution.exe
+problems/*/actual.txt
+problems/*/compile.log
+problems/*/copilot-output.log
