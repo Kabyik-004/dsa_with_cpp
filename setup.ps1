@@ -1,96 +1,65 @@
+[CmdletBinding()]
+param([switch]$EnableSchedule)
+
 $ErrorActionPreference = 'Stop'
-$Root = Split-Path -Parent $MyInvocation.MyCommand.Path
-Set-Location $Root
+Push-Location $PSScriptRoot
+try {
+    foreach ($name in @('python.exe','git.exe','gh.exe','copilot.exe')) {
+        Get-Command $name -CommandType Application -ErrorAction Stop | Out-Null
+    }
+    $repo = 'https://github.com/Kabyik-004/dsa_with_cpp.git'
+    $account = gh api user --jq .login
+    if ($LASTEXITCODE -ne 0 -or $account -ne 'Kabyik-004') {
+        throw 'GitHub CLI must be authenticated as Kabyik-004.'
+    }
+    $origin = git remote get-url origin 2>$null
+    if ($LASTEXITCODE -ne 0) {
+        git remote add origin $repo
+    } elseif ($origin -in @($repo, 'git@github.com:Kabyik-004/dsa_with_cpp.git')) {
+        git remote set-url origin $repo
+    } else {
+        throw 'Existing origin points elsewhere. Check this checkout before running setup.'
+    }
+    if ($LASTEXITCODE -ne 0) { throw 'Could not configure origin.' }
+    $pushUrls = @(git remote get-url --push --all origin)
+    if ($LASTEXITCODE -ne 0 -or $pushUrls.Count -ne 1 -or $pushUrls[0] -ne $repo) {
+        throw 'Unexpected origin push URL. Check clone-local Git configuration.'
+    }
+    gh auth setup-git --hostname github.com
+    if ($LASTEXITCODE -ne 0) { throw 'Could not configure the GitHub CLI credential helper.' }
+    $env:GIT_TERMINAL_PROMPT = '0'
+    $env:GCM_INTERACTIVE = 'Never'
+    if ((git symbolic-ref HEAD) -ne 'refs/heads/main') { throw 'Switch to main before running setup.' }
+    git push --dry-run origin HEAD:refs/heads/main
+    if ($LASTEXITCODE -ne 0) { throw 'The non-interactive Git push probe failed.' }
 
-function Has-Command([string]$Name) {
-    return [bool](Get-Command $Name -ErrorAction SilentlyContinue)
-}
-
-function Install-WingetPackage([string]$Id) {
-    if (-not (Has-Command 'winget')) { throw "WinGet is not available. Install App Installer or install $Id manually." }
-    Write-Host "Installing $Id ..." -ForegroundColor Cyan
-    winget install --id $Id -e --accept-source-agreements --accept-package-agreements
-}
-
-Write-Host "=== DSA AutoPilot setup ===" -ForegroundColor Cyan
-if (-not (Has-Command 'python')) { throw 'Python 3 is required. Install Python 3.10+ and enable Add Python to PATH, then rerun setup.' }
-if (-not (Has-Command 'git')) { Install-WingetPackage 'Git.Git' }
-if (-not (Has-Command 'gh')) { Install-WingetPackage 'GitHub.cli' }
-if (-not (Has-Command 'copilot')) { Install-WingetPackage 'GitHub.Copilot' }
-
-# Refresh PATH in this PowerShell process after WinGet installations.
-$env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
-foreach ($cmd in @('python','git','gh','copilot','g++')) {
-    if (-not (Has-Command $cmd)) {
-        if ($cmd -eq 'g++') {
-            throw 'g++ was not found. Install a C++17 MinGW-w64 toolchain (MSYS2 UCRT64 recommended), add its bin folder to PATH, reopen PowerShell, and rerun setup.'
+    if ($EnableSchedule) {
+        python .\autopilot.py --check-deployment
+        if ($LASTEXITCODE -ne 0) { throw 'Complete the isolated end-to-end publication before enabling login automation.' }
+        $python = python -c 'import sys; print(sys.executable)'
+        if ($LASTEXITCODE -ne 0) { throw 'Could not resolve the Python interpreter.' }
+        $pythonw = Join-Path (Split-Path -Parent $python) 'pythonw.exe'
+        if (!(Test-Path -LiteralPath $pythonw -PathType Leaf)) {
+            throw 'A Python installation with pythonw.exe is required for silent scheduling.'
         }
-        throw "$cmd was not found after installation. Reopen PowerShell and rerun setup."
+        $taskName = 'DSA AutoPilot'
+        $task = Get-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction SilentlyContinue
+        if ($task -and $task.State -eq 'Running') {
+            throw 'Stop the running DSA AutoPilot task before changing its registration.'
+        }
+        $script = Join-Path $PSScriptRoot 'autopilot.py'
+        $user = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+        $action = New-ScheduledTaskAction -Execute $pythonw -Argument "`"$script`" --daemon" -WorkingDirectory $PSScriptRoot
+        $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
+        $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
+        $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew `
+            -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) `
+            -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 5)
+        Register-ScheduledTask -TaskName $taskName -TaskPath '\' -Action $action -Trigger $trigger `
+            -Principal $principal -Settings $settings -Description 'Publish one validated DSA problem when due.' -Force | Out-Null
+        Start-ScheduledTask -TaskName $taskName -TaskPath '\'
     }
 }
-
-Write-Host "`nAuthenticate GitHub CLI (for repository creation and Git push)." -ForegroundColor Yellow
-gh auth status 2>$null
-if ($LASTEXITCODE -ne 0) { gh auth login; if ($LASTEXITCODE -ne 0) { throw 'GitHub CLI authentication failed.' } }
-
-Write-Host "`nAuthenticate Copilot CLI (same GitHub account with Copilot access)." -ForegroundColor Yellow
-copilot login
-if ($LASTEXITCODE -ne 0) { throw 'Copilot CLI login failed.' }
-
-# Configure a local Git author identity from the authenticated GitHub account.
-$ghLogin = gh api user --jq .login
-$ghName = gh api user --jq .name 2>$null
-$ghEmail = gh api user --jq .email 2>$null
-if ([string]::IsNullOrWhiteSpace($ghName) -or $ghName -eq 'null') { $ghName = $ghLogin }
-if ([string]::IsNullOrWhiteSpace($ghEmail) -or $ghEmail -eq 'null') { $ghEmail = "$ghLogin@users.noreply.github.com" }
-$repoName = Read-Host 'New GitHub repository name [dsa-autopilot]'
-if ([string]::IsNullOrWhiteSpace($repoName)) { $repoName = 'dsa-autopilot' }
-$visibility = Read-Host 'Repository visibility: public or private [private]'
-if ([string]::IsNullOrWhiteSpace($visibility)) { $visibility = 'private' }
-if ($visibility -notin @('public','private')) { throw 'Visibility must be public or private.' }
-
-New-Item -ItemType Directory -Force -Path 'problems','state','logs' | Out-Null
-if (-not (Test-Path '.git')) { git init; if ($LASTEXITCODE -ne 0) { throw 'git init failed.' } }
-git config user.name $ghName
-git config user.email $ghEmail
-if (-not (Test-Path '.gitignore')) {
-@'
-__pycache__/
-*.pyc
-state/last_success.json
-logs/*.log
-problems/*/solution.exe
-problems/*/actual.txt
-problems/*/compile.log
-problems/*/copilot-output.log
-'@ | Set-Content -Encoding UTF8 '.gitignore'
+finally {
+    Pop-Location
 }
-if (-not (Test-Path 'state/solved.json')) { '[]' | Set-Content -Encoding UTF8 'state/solved.json' }
-if (-not (Test-Path 'README.md')) { '# DSA AutoPilot' | Set-Content -Encoding UTF8 'README.md' }
-
-git add .
-git commit -m 'Initialize DSA AutoPilot'
-if ($LASTEXITCODE -ne 0) {
-    # An empty initial commit is harmless if there was nothing new to commit.
-    Write-Host 'Initial commit may already exist; continuing.' -ForegroundColor Yellow
-}
-
-# Create the new remote repository and push the local project.
-gh repo create $repoName "--$visibility" --source $Root --remote origin --push
-if ($LASTEXITCODE -ne 0) { throw 'Repository creation/push failed. Check the repository name, authentication and network, then rerun setup.' }
-
-$python = (Get-Command python).Source
-$pythonw = Join-Path (Split-Path -Parent $python) 'pythonw.exe'
-if (-not (Test-Path $pythonw)) { $pythonw = $python }
-$script = Join-Path $Root 'autopilot.py'
-$action = New-ScheduledTaskAction -Execute $pythonw -Argument "`"$script`" --daemon" -WorkingDirectory $Root
-$logon = New-ScheduledTaskTrigger -AtLogOn
-$principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited
-$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero)
-Register-ScheduledTask -TaskName 'DSA AutoPilot' -Action $action -Trigger $logon -Principal $principal -Settings $settings -Description 'Checks every five minutes and generates, tests and pushes at most one DSA problem per 24 hours using GitHub Copilot CLI.' -Force | Out-Null
-
-Write-Host "`nSetup complete." -ForegroundColor Green
-Write-Host "Repository: https://github.com/$((gh api user --jq .login))/$repoName"
-Write-Host 'Scheduled task: DSA AutoPilot (starts at logon and checks every five minutes; 24-hour success guard).'
-Write-Host 'Run a test now with: python .\autopilot.py --force'
-Write-Host 'The first automatic run will occur at the next eligible trigger.'

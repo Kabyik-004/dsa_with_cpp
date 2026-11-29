@@ -1,82 +1,130 @@
-# DSA AutoPilot (Windows)
+# DSA AutoPilot for Windows
 
-A Windows Task Scheduler + Python automation that asks GitHub Copilot CLI to create one new DSA problem and C++17 solution no more often than once every 24 hours, compiles and tests it with `g++`, then commits and pushes it to your GitHub repository.
+DSA AutoPilot publishes one original interview-style DSA problem and C++17
+solution to [Kabyik-004/dsa_with_cpp](https://github.com/Kabyik-004/dsa_with_cpp)
+when 24 hours have elapsed since its last confirmed publication. A login
+task checks every five minutes. After a shutdown or sleep, an overdue
+check publishes at most one problem and starts a new 24-hour interval.
 
-## Important distinction
+## Setup
 
-The VS Code Copilot extension is not itself a headless scripting interface. This project uses the official GitHub Copilot CLI, authenticated with the same GitHub account/Copilot entitlement. The CLI supports non-interactive prompts (`copilot -p`) and selective file permissions. See the official docs:
-
-- https://docs.github.com/en/copilot/how-tos/copilot-cli/automate-copilot-cli/run-cli-programmatically
-- https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/authenticate-copilot-cli
-- https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-programmatic-reference
-
-## Requirements
-
-- Windows 10/11, PowerShell 5.1+
-- Python 3.10+
-- Git
-- GitHub CLI (`gh`)
-- GitHub Copilot CLI (`copilot`)
-- `g++` (C++17 capable; e.g. MinGW-w64/MSYS2)
-- GitHub account with Copilot access and permission to create repositories
-
-## Install
-
-1. Extract this folder somewhere permanent, e.g. `%USERPROFILE%\\DSA-AutoPilot`.
-2. Open PowerShell in the extracted folder.
-3. Run:
+1. Keep the checkout available offline in OneDrive and use a local Windows
+   session with Python 3.10+ (including pythonw.exe), Git, GitHub CLI, and
+   the native GitHub Copilot CLI executable on PATH.
+2. Sign in with GitHub CLI and Copilot CLI if needed. The project uses
+   the existing Kabyik-004 session. Run the setup script to verify the
+   account, configure HTTPS with GitHub CLI's credential helper, and
+   perform a non-interactive dry-run push. It works with the existing
+   repository and tracked branch.
 
    ```powershell
-   Set-ExecutionPolicy -Scope Process Bypass
-   .\\setup.ps1
+   .\setup.ps1
    ```
 
-4. The setup script installs Git, GitHub CLI and Copilot CLI with WinGet when missing, guides you through `gh auth login` and `copilot login`, creates a new GitHub repository, initializes Git, and registers a scheduled task.
-5. If `g++` is missing, install a C++17 MinGW-w64 toolchain (MSYS2 UCRT64 is recommended), add its `bin` directory to PATH, reopen PowerShell, and run setup again.
+3. Install [Docker Desktop for Windows](https://docs.docker.com/desktop/setup/install/windows-install/)
+   with its WSL 2 Linux backend if it is missing. Windows can require
+   administrator approval and a restart to enable WSL 2. Complete Docker
+   Desktop onboarding and enable **Start Docker Desktop when you sign in**
+   in its settings. The compiler lives in the Docker image, so a host
+   compiler installation is optional.
+4. Pull the compiler image once and test the isolated runner. These
+   commands use zero Copilot generations.
 
-## Schedule behavior
+   ```powershell
+   docker pull gcc:14-bookworm
+   python .\autopilot.py --preflight
+   python -m unittest -v
+   ```
 
-The task starts a hidden background Python process at logon. It checks every five minutes, and a state file (`state/last_success.json`) prevents successful runs from happening more often than once per 24 hours. If the PC is off, the process stops; the next logon starts it again and it runs if the 24-hour window has elapsed. Failed runs do not consume the 24-hour window; failures are retried after one hour.
+5. From clean, synchronized main, run the first publication. Verify the
+   reported commit on GitHub and run the command again to check that it
+   skips generation within 24 hours. Then register and start the login
+   task.
 
-## Output structure
+   ```powershell
+   python .\autopilot.py
+   Get-Content .\logs\autopilot.log -Tail 20
+   git log -1 --oneline
+   python .\autopilot.py
+   .\setup.ps1 -EnableSchedule
+   Get-ScheduledTaskInfo -TaskName 'DSA AutoPilot'
+   ```
 
-```text
-problems/
-  2026-01-01-120000/
-    problem.md
-    solution.cpp
-    input.txt
-    expected.txt
-    test-result.txt
-state/
-  solved.json
-  last_success.json
-logs/
-  autopilot.log
-```
+The login task runs as the current user with limited privileges, uses
+pythonw.exe, and ignores overlapping Scheduler starts. It works on AC or
+battery. Docker must use Linux containers. If Docker becomes ready after
+login, the next eligible retry resumes automatically.
 
-## Manual test
+## Manual and scheduled operation
 
-```powershell
-python .\\autopilot.py --force
-```
-
-`--force` bypasses the 24-hour guard for a manual test. It still generates, compiles, tests, and pushes one problem.
-
-## Manage the scheduled task
+`python .\autopilot.py` performs one eligible check. `--force` bypasses
+the time and retry guards for a manual run. `--daemon` repeats the check
+every five minutes. Avoid running manual checks with `--force` unless
+you intend to bypass the daily cadence or retry a known resolved error.
 
 ```powershell
 Get-ScheduledTask -TaskName 'DSA AutoPilot'
+Get-ScheduledTaskInfo -TaskName 'DSA AutoPilot'
 Start-ScheduledTask -TaskName 'DSA AutoPilot'
+Stop-ScheduledTask -TaskName 'DSA AutoPilot'
 Disable-ScheduledTask -TaskName 'DSA AutoPilot'
 Enable-ScheduledTask -TaskName 'DSA AutoPilot'
 Unregister-ScheduledTask -TaskName 'DSA AutoPilot' -Confirm:$false
 ```
 
-## Safety and reliability notes
+To pause immediately, disable the task and stop any running instance.
+To resume immediately, enable and start it. Unregistering the task
+leaves the repository and local state in place.
 
-- The AI's own sample tests are not a proof of correctness. Review solutions before relying on them for interviews or coursework.
-- The runner compiles and executes AI-generated C++ code to validate sample I/O. Generated code is still untrusted code; run this only on a machine/account where you accept that risk. This starter does not provide an OS-level sandbox.
-- Copilot CLI usage is subject to your Copilot plan, usage limits, and any organization policy. The CLI may need to be updated as GitHub changes its interface.
-- The automation only pushes if the compiler succeeds and the generated program's output matches the expected output.
-- Git credentials are handled by Git Credential Manager / `gh`; no GitHub token is stored in this project.
+## Pipeline, recovery, and troubleshooting
+
+- `autopilot.py` owns cadence and retries. `runtime.py` provides atomic
+  state replacement, the operating-system process lock, and noninteractive
+  subprocesses.
+- `generation.py` rotates topics, compares normalized titles and text
+  fingerprints against history, and passes a bounded sample of previous
+  titles to Copilot. Text similarity is heuristic, and a paraphrased
+  duplicate can still pass.
+- `validation.py` compiles and executes the candidate in separate
+  disposable container runs for the original and independent inputs.
+  A separate Copilot session derives expected outputs from the statement
+  and input without seeing the answer or solution, then adds edge cases.
+  This detects some correlated mistakes, and even agreeing finite tests
+  can miss bugs or performance problems.
+- `publication.py` journals the validated bytes, commits the four problem
+  files plus `state/solved.json`, and confirms remote main before writing
+  `state/last_success.json`. A pending run is retried before new
+  generation. A locally committed history entry can precede its remote
+  publication. Preserve `state/pending.json` and `state/validated` while
+  resolving a Git failure. Unexpected branch changes stop publication
+  until resolved. A crash after push uses the time remote success is
+  confirmed, conservatively extending the next interval.
+- Check `logs/autopilot.log` for failures. Logs rotate locally. A missing
+  container engine, network failure before generation, or dirty branch
+  backs off for 15 minutes. Publication retries after one hour. Once a
+  generation attempt starts, generation failures back off for 24 hours,
+  including after restarts. A successful daily run uses two Copilot CLI
+  sessions. Usage and charges depend on the account and model.
+- GitHub CLI manages credentials. If HTTPS access fails, verify the
+  active GitHub account with `gh api user --jq .login` and rerun setup.
+  If state is corrupt, restore the affected file from a known good
+  copy before retrying. Keep one active checkout and machine. The local
+  lock prevents duplicate processes on this laptop, and OneDrive sync
+  does not provide a distributed lock.
+
+## Execution isolation
+
+Compilation and execution use a non-root Linux user, a read-only root
+filesystem, no container network, no host-directory mounts, dropped
+capabilities, bounded temporary storage, and process, CPU, memory, output,
+and wall-clock limits. Generated programs can still use processes and
+files inside the container within its restrictions. The container depends
+on the trustworthiness of Docker, its Linux VM and kernel, and the
+locally installed compiler image. There is no fallback to native execution.
+Copilot's file-tool permissions and path verification are separate from
+the container boundary. Keep the checkout, local tool configuration and
+Docker installation under your account's control.
+
+References for the tool permissions and container options are available
+in the [Copilot CLI command reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference)
+and [Docker container run reference](https://docs.docker.com/reference/cli/docker/container/run/).
