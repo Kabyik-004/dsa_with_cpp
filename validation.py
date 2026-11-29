@@ -35,8 +35,11 @@ def scheduled_desktop():
         raise RuntimeError("Scheduled Docker Desktop management requires Windows.")
     status = run(["docker", "desktop", "status", "--format", "json"])
     if status.returncode:
-        raise RuntimeError("Could not identify Docker Desktop's state.")
-    started_here = json.loads(status.stdout)["Status"] == "stopped"
+        if "Is Docker Desktop running?" not in status.stderr:
+            raise RuntimeError("Could not identify Docker Desktop's state.")
+        started_here = True
+    else:
+        started_here = json.loads(status.stdout)["Status"] == "stopped"
     try:
         if started_here:
             started = run(["docker", "desktop", "start", "--timeout", "120"], timeout=125)

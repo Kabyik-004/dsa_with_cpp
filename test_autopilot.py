@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from contextlib import ExitStack
 from unittest.mock import patch
@@ -135,6 +136,17 @@ class GenerationTests(unittest.TestCase):
 
 
 class PipelineTests(unittest.TestCase):
+    def test_scheduled_desktop_starts_and_cleans_up_when_cli_reports_stopped(self):
+        status = subprocess.CompletedProcess([], 1, "", "Could not retrieve status. Is Docker Desktop running?")
+        started = subprocess.CompletedProcess([], 0, "", "")
+        with (patch.object(validation, "os", SimpleNamespace(name="nt")),
+              patch.object(validation, "run", side_effect=[status, started]) as run,
+              patch.object(validation, "stop_idle_desktop") as stop):
+            with validation.scheduled_desktop():
+                stop.assert_not_called()
+            run.assert_called_with(["docker", "desktop", "start", "--timeout", "120"], timeout=125)
+            stop.assert_called_once()
+
     def test_pending_work_recovers_before_schedule_without_generation(self):
         with TemporaryDirectory() as temp, ExitStack() as stack:
             root = Path(temp)
@@ -262,8 +274,10 @@ class PublicationTests(unittest.TestCase):
                                              return_value=("0", b"2\n", "0")))
             check = stack.enter_context(patch.object(validation, "isolated_output", return_value="0"))
             extra = stack.enter_context(patch.object(autopilot, "isolated_output", return_value="0"))
+            desktop = stack.enter_context(patch.object(autopilot, "scheduled_desktop"))
             self.assertEqual(autopilot.execute_once(), 0)
-            self.assertEqual(autopilot.execute_once(), 0)
+            self.assertEqual(autopilot.execute_once(scheduled=True), 0)
+            desktop.assert_not_called()
             generate.assert_called_once()
             check.assert_called_once_with(FILES["solution.cpp"], FILES["input.txt"])
             extra.assert_called_once_with(FILES["solution.cpp"], b"2\n")
