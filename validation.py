@@ -31,7 +31,7 @@ esac
 
 
 def isolated_output(source, sample):
-    payload = "\n".join(base64.b64encode(value).decode("ascii") for value in (source, sample)) + "\n"
+    payload = b"\n".join(base64.b64encode(value) for value in (source, sample)) + b"\n"
     name = "dsa-autopilot-" + uuid.uuid4().hex
     try:
         result = run(
@@ -43,7 +43,7 @@ def isolated_output(source, sample):
              "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=32m,mode=1777",
              "--env", "HOME=/tmp", "--entrypoint", "/usr/bin/timeout",
              IMAGE, "-k", "2s", "135s", "/bin/sh", "-c", DRIVER],
-            input_text=payload, timeout=150,
+            input_bytes=payload, timeout=150,
         )
     except RuntimeError as exc:
         try:

@@ -91,14 +91,24 @@ def command(name):
     return str(Path(found).absolute())
 
 
-def run(args, *, cwd=ROOT, timeout=30, input_text=None, env=None):
+def run(args, *, cwd=ROOT, timeout=30, input_text=None, input_bytes=None, env=None):
     options = {"stdin": subprocess.DEVNULL} if input_text is None else {"input": input_text}
+    if input_bytes is not None:
+        if input_text is not None:
+            raise ValueError("Specify either input_text or input_bytes.")
+        options = {"input": input_bytes}
+    else:
+        options.update(encoding="utf-8", errors="replace")
     try:
-        return subprocess.run(
+        result = subprocess.run(
             [command(args[0]), *args[1:]], cwd=cwd, timeout=timeout,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8",
-            errors="replace", env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             **options,
         )
     except subprocess.TimeoutExpired:
         raise RuntimeError(f"{args[0]} timed out after {timeout} seconds.") from None
+    if input_bytes is not None:
+        result.stdout = result.stdout.decode("utf-8", errors="replace")
+        result.stderr = result.stderr.decode("utf-8", errors="replace")
+    return result
