@@ -44,19 +44,23 @@ class LocalStateTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
 
-    def test_first_before_and_after_24_hours(self):
-        stamp = dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc)
+    def test_first_run_and_local_midnight(self):
+        local_zone = dt.timezone(dt.timedelta(hours=5, minutes=30))
+        stamp = dt.datetime(2026, 1, 1, 18, tzinfo=dt.timezone.utc)
         path = self.root / "last.json"
-        with patch.object(autopilot, "LAST_SUCCESS", path), patch.object(autopilot, "now") as clock:
+        with (patch.object(autopilot, "LAST_SUCCESS", path),
+              patch.object(autopilot, "local_date", side_effect=lambda instant: instant.astimezone(local_zone).date()),
+              patch.object(autopilot, "now") as clock):
             self.assertTrue(autopilot.check_due())
             runtime.save_json(path, {"last_success_utc": stamp.isoformat()})
-            clock.return_value = stamp + dt.timedelta(hours=23, minutes=59)
+            clock.return_value = stamp + dt.timedelta(minutes=29, seconds=59)
             self.assertFalse(autopilot.check_due())
             self.assertTrue(autopilot.check_due(force=True))
-            clock.return_value = stamp + dt.timedelta(hours=24)
+            retry = {"generation_started_utc": stamp.isoformat()}
+            self.assertTrue(autopilot.retry_waiting(retry))
+            clock.return_value = stamp + dt.timedelta(minutes=30)
             self.assertTrue(autopilot.check_due())
-            clock.return_value += dt.timedelta(seconds=1)
-            self.assertTrue(autopilot.check_due())
+            self.assertFalse(autopilot.retry_waiting(retry))
 
     def test_corrupt_state_fails_closed_and_failed_replace_preserves_prior_state(self):
         path = self.root / "state.json"
@@ -142,7 +146,7 @@ class PipelineTests(unittest.TestCase):
             generate = stack.enter_context(patch.object(autopilot, "generate_problem"))
             publish = stack.enter_context(patch.object(autopilot, "publish", return_value="commit"))
             runtime.save_json(autopilot.PENDING, {"entry": "existing"})
-            runtime.save_json(autopilot.RETRY, {"after": (runtime.now() + runtime.INTERVAL).isoformat()})
+            runtime.save_json(autopilot.RETRY, {"after": (runtime.now() + dt.timedelta(hours=1)).isoformat()})
             self.assertEqual(autopilot.execute_once(), 0)
             publish.assert_called_once_with({"entry": "existing"})
             generate.assert_not_called()

@@ -10,8 +10,8 @@ import time
 from pathlib import Path
 
 from generation import describe, generate_problem, independent_review
-from publication import publish, ready_to_generate, remote_tip, stage_publication, verify_checkout
-from runtime import HISTORY, INTERVAL, LAST_SUCCESS, LOGS, PENDING, RETRY, STATE
+from publication import git, publish, ready_to_generate, remote_tip, stage_publication, verify_checkout
+from runtime import HISTORY, LAST_SUCCESS, LOGS, PENDING, RETRY, STATE
 from runtime import load_json, now, read_time, run_lock, save_json
 from validation import isolated_output, preflight, validate
 
@@ -27,11 +27,21 @@ def setup_logging():
     )
 
 
+def local_date(instant):
+    return instant.astimezone().date()
+
+
 def check_due(force=False):
     data = load_json(LAST_SUCCESS, None)
     if data is None:
         return True
-    return force or now() - read_time(data["last_success_utc"]) >= INTERVAL
+    return force or local_date(now()) > local_date(read_time(data["last_success_utc"]))
+
+
+def retry_waiting(retry):
+    if "generation_started_utc" in retry:
+        return local_date(now()) <= local_date(read_time(retry["generation_started_utc"]))
+    return now() < read_time(retry["after"])
 
 
 def execute_once(force=False):
@@ -42,11 +52,11 @@ def execute_once(force=False):
         try:
             pending = load_json(PENDING, None)
             if pending is None and not check_due(force):
-                logging.info("Skipped. The last publication was less than 24 hours ago.")
+                logging.info("Skipped. A problem has already been published for this local date.")
                 return 0
             retry = load_json(RETRY, None)
             if (not force and retry and (pending is None or retry.get("phase") == "publication")
-                    and now() < read_time(retry["after"])):
+                    and retry_waiting(retry)):
                 return 0
 
             if pending is None:
@@ -56,7 +66,7 @@ def execute_once(force=False):
                 preflight()
                 # Persist the credit cooldown before starting. Restarts cannot
                 # repeatedly trigger Copilot if the workstation crashes.
-                save_json(RETRY, {"after": (now() + INTERVAL).isoformat()})
+                save_json(RETRY, {"generation_started_utc": now().isoformat()})
                 logging.info("Generating and independently reviewing one problem.")
                 with tempfile.TemporaryDirectory(prefix="dsa-autopilot-") as work:
                     generation = Path(work) / "generation"
@@ -98,8 +108,10 @@ def main():
             if args.check_deployment:
                 verify_checkout()
                 state = load_json(LAST_SUCCESS, {})
-                if not state.get("commit") or state["commit"] != remote_tip():
-                    raise RuntimeError("A successful publication on current remote main is required.")
+                tip = remote_tip()
+                if (not state.get("commit") or git("rev-parse", "HEAD") != tip
+                        or git("merge-base", state["commit"], tip) != state["commit"]):
+                    raise RuntimeError("Local main must match remote main and include a successful publication.")
             print("Preflight passed.")
             return 0
         except (RuntimeError, OSError, ValueError) as exc:

@@ -17,7 +17,6 @@ LAST_SUCCESS = STATE / "last_success.json"
 HISTORY = STATE / "solved.json"
 PENDING = STATE / "pending.json"
 RETRY = STATE / "retry.json"
-INTERVAL = dt.timedelta(hours=24)
 
 
 def now():
@@ -86,6 +85,10 @@ def run_lock(path):
 def command(name):
     # Native executables only. CMD and PowerShell launchers would need shell parsing.
     found = shutil.which(name + ".exe" if os.name == "nt" else name)
+    if not found and os.name == "nt" and name == "docker" and os.environ.get("LOCALAPPDATA"):
+        docker = Path(os.environ["LOCALAPPDATA"]) / "Programs/DockerDesktop/resources/bin/docker.exe"
+        if docker.is_file():
+            found = docker
     if not found:
         raise RuntimeError(f"Required executable {name} is unavailable on PATH.")
     return str(Path(found).absolute())

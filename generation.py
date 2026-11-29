@@ -91,14 +91,17 @@ def generate_problem(folder, history):
     recent = "\n".join(f"- {entry['title'][:160]}" for entry in (related[-15:] + history[-10:]))
     prompt = f"""Create one original interview-style DSA problem. Topic: {topic}. Difficulty: {difficulty}.
 Write exactly these four files in the current directory:
-- problem.md: start with # Title, then plain lines Topic: {topic} and Difficulty: {difficulty}.
+- problem.md: start with an H1 containing the problem's actual original title, then plain lines
+  Topic: {topic} and Difficulty: {difficulty}.
   Use level-two headings Description, Input Format, Output Format, Constraints, Examples, Approach.
   Include two or three worked examples, plus plain lines Time complexity: and Space complexity:.
   Specify one exact deterministic output for each input and use integer or string output.
 - solution.cpp: standalone standard C++17 stdin/stdout, simple names and traditional indexed
   loops. No range-based loops, file access, networking, platform APIs, or subprocesses.
 - input.txt: valid test input with normal, boundary, and edge cases. Prefer a batched format.
-- expected.txt: exact expected output for input.txt.
+  Keep cases small enough to verify by hand, with at most five cases and at most eight elements each.
+- expected.txt: exact expected output for input.txt. Compute each result from the statement and
+  double-check the output against the exact input written to input.txt before finishing.
 Keep all files short. Never claim this is an official LeetCode problem.
 Create only these files. Do not run any commands. Avoid these prior titles and variants:
 {recent or '(none yet)'}

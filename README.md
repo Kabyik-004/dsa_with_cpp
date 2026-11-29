@@ -2,9 +2,9 @@
 
 DSA AutoPilot publishes one original interview-style DSA problem and C++17
 solution to [Kabyik-004/dsa_with_cpp](https://github.com/Kabyik-004/dsa_with_cpp)
-when 24 hours have elapsed since its last confirmed publication. A login
-task checks every five minutes. After a shutdown or sleep, an overdue
-check publishes at most one problem and starts a new 24-hour interval.
+at most once per Windows local calendar date during normal operation. A login
+task checks every five minutes. After a shutdown or sleep, the next eligible
+check publishes one problem for the current date.
 
 ## Setup
 
@@ -38,7 +38,7 @@ check publishes at most one problem and starts a new 24-hour interval.
 
 5. From clean, synchronized main, run the first publication. Verify the
    reported commit on GitHub and run the command again to check that it
-   skips generation within 24 hours. Then register and start the login
+   skips generation on the same local date. Then register and start the login
    task.
 
    ```powershell
@@ -97,12 +97,12 @@ leaves the repository and local state in place.
   generation. A locally committed history entry can precede its remote
   publication. Preserve `state/pending.json` and `state/validated` while
   resolving a Git failure. Unexpected branch changes stop publication
-  until resolved. A crash after push uses the time remote success is
-  confirmed, conservatively extending the next interval.
+  until resolved. After a crash during push, the local date of remote
+  confirmation determines when the next publication is due.
 - Check `logs/autopilot.log` for failures. Logs rotate locally. A missing
   container engine, network failure before generation, or dirty branch
   backs off for 15 minutes. Publication retries after one hour. Once a
-  generation attempt starts, generation failures back off for 24 hours,
+  generation attempt starts, generation failures back off until the next local date,
   including after restarts. A successful daily run uses two Copilot CLI
   sessions. Usage and charges depend on the account and model.
 - GitHub CLI manages credentials. If HTTPS access fails, verify the
