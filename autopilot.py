@@ -18,6 +18,10 @@ from runtime import load_json, now, read_time, run_lock, save_json
 from validation import isolated_output, preflight, scheduled_desktop, validate
 
 
+GENERATION_RETRY_DELAY = dt.timedelta(hours=1)
+MAX_DAILY_ATTEMPTS = 2
+
+
 def setup_logging():
     if logging.getLogger().handlers:
         return
@@ -41,9 +45,15 @@ def check_due(force=False):
 
 
 def retry_waiting(retry):
+    current = now()
     if "generation_started_utc" in retry:
-        return local_date(now()) <= local_date(read_time(retry["generation_started_utc"]))
-    return now() < read_time(retry["after"])
+        started = read_time(retry["generation_started_utc"])
+        if local_date(current) <= local_date(started):
+            if retry.get("attempts", 1) >= MAX_DAILY_ATTEMPTS or current < started + GENERATION_RETRY_DELAY:
+                return True
+        if "after" not in retry:
+            return False
+    return current < read_time(retry["after"])
 
 
 def execute_once(force=False, scheduled=False):
@@ -56,22 +66,27 @@ def execute_once(force=False, scheduled=False):
             if pending is None and not check_due(force):
                 logging.info("Skipped. A problem has already been published for this local date.")
                 return 0
-            retry = load_json(RETRY, None)
+            retry = load_json(RETRY, {}) or {}
             if (not force and retry and (pending is None or retry.get("phase") == "publication")
                     and retry_waiting(retry)):
                 return 0
 
             if pending is None:
-                save_json(RETRY, {"after": (now() + dt.timedelta(minutes=15)).isoformat()})
+                save_json(RETRY, {**retry, "after": (now() + dt.timedelta(minutes=15)).isoformat()})
                 history = load_json(HISTORY, [])
                 base = ready_to_generate()
                 if scheduled:
                     resources.enter_context(scheduled_desktop())
                 preflight()
-                # Persist the credit cooldown before starting. Restarts cannot
-                # repeatedly trigger Copilot if the workstation crashes.
-                save_json(RETRY, {"generation_started_utc": now().isoformat()})
-                logging.info("Generating and independently reviewing one problem.")
+                started = now()
+                attempts = 1
+                previous = retry.get("generation_started_utc")
+                if previous and local_date(read_time(previous)) == local_date(started):
+                    attempts += retry.get("attempts", 1)
+                # Reserve the attempt before calling Copilot so a restart respects the limit.
+                save_json(RETRY, {"generation_started_utc": started.isoformat(), "attempts": attempts})
+                logging.info("Starting generation attempt %d for %s (automatic limit %d).",
+                             attempts, local_date(started), MAX_DAILY_ATTEMPTS)
                 with tempfile.TemporaryDirectory(prefix="dsa-autopilot-") as work:
                     generation = Path(work) / "generation"
                     review = Path(work) / "review"

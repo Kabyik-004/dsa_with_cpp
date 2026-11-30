@@ -103,9 +103,13 @@ leaves the repository and local state in place.
   confirmation determines when the next publication is due.
 - Check `logs/autopilot.log` for failures. Logs rotate locally. A missing
   container engine, network failure before generation, or dirty branch
-  backs off for 15 minutes. Publication retries after one hour. Once a
-  generation attempt starts, generation failures back off until the next local date,
-  including after restarts. A successful daily run uses two Copilot CLI
+  backs off for 15 minutes. Publication retries after one hour. If generation
+  or validation fails, AutoPilot can start one more attempt an hour after the
+  first started. It allows two automatic attempts per local date, including
+  across restarts. A new date starts a fresh allowance. If Copilot exits
+  with code 1 after writing the complete file set, AutoPilot logs the exit
+  and continues through the usual independent review and execution checks.
+  A successful run on the first attempt uses two Copilot CLI
   sessions. Usage and charges depend on the account and model.
 - GitHub CLI manages credentials. If HTTPS access fails, verify the
   active GitHub account with `gh api user --jq .login` and rerun setup.

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import re
 import unicodedata
@@ -51,7 +52,8 @@ def describe(text, history):
             "difficulty": difficulty[1].capitalize(), "fingerprint": sorted(fingerprint)}
 
 
-def copilot_write(folder, prompt):
+def copilot_write(folder, prompt, names):
+    prompt += "\nAfter writing the files, give a short final confirmation."
     if len(prompt.encode("utf-16-le")) > 44_000:
         raise RuntimeError("Copilot prompt is too large for reliable Windows CLI invocation.")
     env = {key: value for key, value in os.environ.items()
@@ -62,9 +64,20 @@ def copilot_write(folder, prompt):
          "--no-ask-user", "--no-custom-instructions", "--no-auto-update"],
         cwd=folder, timeout=1200, env=env,
     )
+    # A file-only Copilot session can exit 1 after writing its outputs.
+    # Both callers use fresh directories and independently validate the contents.
+    if result.returncode not in (0, 1):
+        raise RuntimeError(f"Copilot {folder.name} failed (exit {result.returncode}).")
+    try:
+        files = read_files(folder, names)
+    except (RuntimeError, UnicodeError, OSError) as exc:
+        if result.returncode:
+            raise RuntimeError(f"Copilot {folder.name} failed (exit {result.returncode}): {exc}") from exc
+        raise
     if result.returncode:
-        # Output from the CLI can contain private session data.
-        raise RuntimeError(f"Copilot generation failed (exit {result.returncode}).")
+        logging.warning("Copilot %s exited %d after writing all requested files. Continuing with validation.",
+                        folder.name, result.returncode)
+    return files
 
 
 def read_files(folder, names):
@@ -106,8 +119,7 @@ Keep all files short. Never claim this is an official LeetCode problem.
 Create only these files. Do not run any commands. Avoid these prior titles and variants:
 {recent or '(none yet)'}
 """
-    copilot_write(folder, prompt)
-    return read_files(folder, FILES)
+    return copilot_write(folder, prompt, FILES)
 
 
 def independent_review(folder, files):
@@ -128,8 +140,7 @@ extra-expected.txt. Use raw text without Markdown. Do not execute any code.
 {sample}
 </input>
 """
-    copilot_write(folder, prompt)
-    reviewed = read_files(folder, ("review-expected.txt", "extra-input.txt", "extra-expected.txt"))
+    reviewed = copilot_write(folder, prompt, ("review-expected.txt", "extra-input.txt", "extra-expected.txt"))
     expected = reviewed["review-expected.txt"].decode("utf-8")
     if files["expected.txt"].decode("utf-8").split() != expected.split():
         raise RuntimeError("Independent reviewer disagreed with the generated expected output.")

@@ -99,13 +99,34 @@ class LocalStateTests(unittest.TestCase):
 class GenerationTests(unittest.TestCase):
     def test_copilot_failure_and_missing_files(self):
         with TemporaryDirectory() as temp:
-            folder = Path(temp)
+            folder = Path(temp) / "generation"
+            folder.mkdir()
             with patch.object(generation, "run", return_value=subprocess.CompletedProcess([], 1)):
                 with self.assertRaisesRegex(RuntimeError, "Copilot generation failed"):
                     generation.generate_problem(folder, [])
-            with patch.object(generation, "copilot_write"):
+            with patch.object(generation, "run", return_value=subprocess.CompletedProcess([], 0)):
                 with self.assertRaisesRegex(RuntimeError, "exactly the requested"):
                     generation.generate_problem(folder, [])
+
+    def test_exit_one_with_complete_files_still_requires_independent_agreement(self):
+        with TemporaryDirectory() as temp, patch.object(generation, "run", return_value=subprocess.CompletedProcess([], 1)):
+            folder = Path(temp) / "generation"
+            review = Path(temp) / "review"
+            folder.mkdir()
+            review.mkdir()
+            for name, data in FILES.items():
+                (folder / name).write_bytes(data)
+            with self.assertLogs(level="WARNING"):
+                files = generation.generate_problem(folder, [])
+            self.assertEqual(files, FILES)
+            (review / "review-expected.txt").write_bytes(b"1")
+            (review / "extra-input.txt").write_bytes(b"2")
+            (review / "extra-expected.txt").write_bytes(b"3")
+            with self.assertLogs(level="WARNING"), self.assertRaisesRegex(RuntimeError, "reviewer disagreed"):
+                generation.independent_review(review, files)
+            (review / "review-expected.txt").write_bytes(b"0")
+            with self.assertLogs(level="WARNING"):
+                self.assertEqual(generation.independent_review(review, files), ("0", b"2", "3"))
 
     def test_duplicate_title_and_near_copy(self):
         entry = generation.describe(STATEMENT, [])
@@ -172,13 +193,39 @@ class PipelineTests(unittest.TestCase):
             stack.enter_context(patch.object(autopilot, "STATE", root))
             stack.enter_context(patch.object(autopilot, "setup_logging"))
             stack.enter_context(patch.object(autopilot, "preflight"))
-            stack.enter_context(patch.object(autopilot, "ready_to_generate", return_value="base"))
+            ready = stack.enter_context(patch.object(autopilot, "ready_to_generate", return_value="base"))
+            clock = stack.enter_context(patch.object(autopilot, "now"))
+            start = dt.datetime(2026, 11, 30, 1).astimezone()
+            clock.return_value = start
             generate = stack.enter_context(patch.object(autopilot, "generate_problem",
                                                         side_effect=RuntimeError("fixture failure")))
             with self.assertLogs(level="ERROR"):
                 self.assertEqual(autopilot.execute_once(), 1)
             self.assertEqual(autopilot.execute_once(), 0)
             generate.assert_called_once()
+            # Existing installations recorded the first attempt without a count.
+            runtime.save_json(autopilot.RETRY, {"generation_started_utc": start.isoformat()})
+            clock.return_value = start + dt.timedelta(minutes=59)
+            self.assertEqual(autopilot.execute_once(), 0)
+            generate.assert_called_once()
+            clock.return_value = start + dt.timedelta(hours=1)
+            ready.side_effect = RuntimeError("offline")
+            with self.assertLogs(level="ERROR"):
+                self.assertEqual(autopilot.execute_once(), 1)
+            ready.side_effect = None
+            self.assertEqual(autopilot.execute_once(), 0)
+            clock.return_value += dt.timedelta(minutes=15)
+            with self.assertLogs(level="ERROR"):
+                self.assertEqual(autopilot.execute_once(), 1)
+            self.assertEqual(generate.call_count, 2)
+            clock.return_value += dt.timedelta(hours=2)
+            self.assertEqual(autopilot.execute_once(), 0)
+            self.assertEqual(generate.call_count, 2)
+            clock.return_value = start + dt.timedelta(days=1)
+            with self.assertLogs(level="ERROR"):
+                self.assertEqual(autopilot.execute_once(), 1)
+            self.assertEqual(generate.call_count, 3)
+            self.assertEqual(runtime.load_json(autopilot.RETRY, {})["attempts"], 1)
             self.assertFalse(autopilot.LAST_SUCCESS.exists())
 
 
