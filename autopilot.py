@@ -18,7 +18,7 @@ from runtime import load_json, now, read_time, run_lock, save_json
 from validation import isolated_output, preflight, scheduled_desktop, validate
 
 
-GENERATION_RETRY_DELAY = dt.timedelta(hours=1)
+GENERATION_RETRY_DELAY = dt.timedelta(minutes=5)
 MAX_DAILY_ATTEMPTS = 2
 
 

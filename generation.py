@@ -104,8 +104,11 @@ def generate_problem(folder, history):
     recent = "\n".join(f"- {entry['title'][:160]}" for entry in (related[-15:] + history[-10:]))
     prompt = f"""Create one original interview-style DSA problem. Topic: {topic}. Difficulty: {difficulty}.
 Write exactly these four files in the current directory:
-- problem.md: start with an H1 containing the problem's actual original title, then plain lines
-  Topic: {topic} and Difficulty: {difficulty}.
+- problem.md: begin with the following three lines exactly, replacing only the title placeholder:
+# <original problem title>
+Topic: {topic}
+Difficulty: {difficulty}
+
   Use level-two headings Description, Input Format, Output Format, Constraints, Examples, Approach.
   Include two or three worked examples, plus plain lines Time complexity: and Space complexity:.
   Specify one exact deterministic output for each input and use integer or string output.
@@ -119,7 +122,13 @@ Keep all files short. Never claim this is an official LeetCode problem.
 Create only these files. Do not run any commands. Avoid these prior titles and variants:
 {recent or '(none yet)'}
 """
-    return copilot_write(folder, prompt, FILES)
+    files = copilot_write(folder, prompt, FILES)
+    # Older prompts could be copied literally, joining two otherwise correct labels.
+    header, section, body = files["problem.md"].decode("utf-8-sig").partition("\n## ")
+    joined = rf"(?im)^Topic:[ \t]*{re.escape(topic)}[ \t]+and[ \t]+Difficulty:[ \t]*{difficulty}\.?[ \t]*(\r?)$"
+    header = re.sub(joined, rf"Topic: {topic}\1\nDifficulty: {difficulty}\1", header, count=1)
+    files["problem.md"] = (header + section + body).encode("utf-8")
+    return files
 
 
 def independent_review(folder, files):

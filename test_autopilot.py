@@ -57,7 +57,7 @@ class LocalStateTests(unittest.TestCase):
             clock.return_value = stamp + dt.timedelta(minutes=29, seconds=59)
             self.assertFalse(autopilot.check_due())
             self.assertTrue(autopilot.check_due(force=True))
-            retry = {"generation_started_utc": stamp.isoformat()}
+            retry = {"generation_started_utc": clock.return_value.isoformat()}
             self.assertTrue(autopilot.retry_waiting(retry))
             clock.return_value = stamp + dt.timedelta(minutes=30)
             self.assertTrue(autopilot.check_due())
@@ -127,6 +127,22 @@ class GenerationTests(unittest.TestCase):
             (review / "review-expected.txt").write_bytes(b"0")
             with self.assertLogs(level="WARNING"):
                 self.assertEqual(generation.independent_review(review, files), ("0", b"2", "3"))
+
+    def test_joined_metadata_in_generated_statement(self):
+        history = [{"title": "First"}, {"title": "Second"}]
+        for topic in ("Hashing", "Arrays"):
+            with self.subTest(topic=topic):
+                labels = f"Topic: {topic} and Difficulty: Medium."
+                draft = STATEMENT.replace("Topic: Arrays\nDifficulty: Easy", labels)
+                files = {**FILES, "problem.md": draft.encode()}
+                with patch.object(generation, "copilot_write", return_value=files):
+                    result = generation.generate_problem(None, history)["problem.md"].decode()
+                if topic == "Hashing":
+                    self.assertEqual(result, draft.replace(labels, "Topic: Hashing\nDifficulty: Medium"))
+                    self.assertEqual(generation.describe(result, history)["difficulty"], "Medium")
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "scheduled topic"):
+                        generation.describe(result, history)
 
     def test_duplicate_title_and_near_copy(self):
         entry = generation.describe(STATEMENT, [])
@@ -205,10 +221,10 @@ class PipelineTests(unittest.TestCase):
             generate.assert_called_once()
             # Existing installations recorded the first attempt without a count.
             runtime.save_json(autopilot.RETRY, {"generation_started_utc": start.isoformat()})
-            clock.return_value = start + dt.timedelta(minutes=59)
+            clock.return_value = start + dt.timedelta(minutes=4, seconds=59)
             self.assertEqual(autopilot.execute_once(), 0)
             generate.assert_called_once()
-            clock.return_value = start + dt.timedelta(hours=1)
+            clock.return_value = start + dt.timedelta(minutes=5)
             ready.side_effect = RuntimeError("offline")
             with self.assertLogs(level="ERROR"):
                 self.assertEqual(autopilot.execute_once(), 1)

@@ -104,7 +104,7 @@ leaves the repository and local state in place.
 - Check `logs/autopilot.log` for failures. Logs rotate locally. A missing
   container engine, network failure before generation, or dirty branch
   backs off for 15 minutes. Publication retries after one hour. If generation
-  or validation fails, AutoPilot can start one more attempt an hour after the
+  or validation fails, AutoPilot can start one more attempt five minutes after the
   first started. It allows two automatic attempts per local date, including
   across restarts. A new date starts a fresh allowance. If Copilot exits
   with code 1 after writing the complete file set, AutoPilot logs the exit
