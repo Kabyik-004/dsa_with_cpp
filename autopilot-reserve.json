@@ -43,5 +43,14 @@
       "input.txt": "5\r\n4 10\r\n2 4 1 8\r\n5 20\r\n5 5 5 5 5\r\n1 7\r\n7\r\n6 12\r\n3 2 1 1 2 3\r\n3 25\r\n8 8 8\r\n",
       "expected.txt": "4\r\n4\r\n1\r\n6\r\n-1\r\n"
     }
+  },
+  {
+    "id": "1e22d9eead30e3cf2e1dc0769aaac2c807d4c2a61dcb25449201f487c49b3d25",
+    "files": {
+      "problem.md": "# One-Repair Mirror Check\r\nTopic: Recursion\r\nDifficulty: Medium\r\n\r\n## Description\r\nGiven an integer array, determine whether it is possible to make the array a palindrome by removing at most one element. A palindrome reads the same from left to right and right to left. Print `YES` if it is possible and `NO` otherwise.\r\n\r\n## Input Format\r\nThe first line contains an integer `T`, the number of test cases. For each test case, the first line contains `n`, the array length, and the next line contains `n` integers.\r\n\r\n## Output Format\r\nFor each test case, print exactly `YES` or `NO` on its own line.\r\n\r\n## Constraints\r\n- `1 <= T <= 5`\r\n- `1 <= n <= 2000`\r\n- `-10^9 <= each array value <= 10^9`\r\n\r\n## Examples\r\n**Example 1**\r\n\r\nInput:\r\n```text\r\n1\r\n6\r\n1 2 3 2 9 1\r\n```\r\nOutput:\r\n```text\r\nYES\r\n```\r\nRemoving `9` leaves the palindrome `1 2 3 2 1`.\r\n\r\n**Example 2**\r\n\r\nInput:\r\n```text\r\n1\r\n4\r\n1 2 3 4\r\n```\r\nOutput:\r\n```text\r\nNO\r\n```\r\n\r\n**Example 3**\r\n\r\nInput:\r\n```text\r\n1\r\n4\r\n1 2 2 1\r\n```\r\nOutput:\r\n```text\r\nYES\r\n```\r\nNo removal is needed.\r\n\r\n## Approach\r\nRecursively compare the values at the two ends of the current range. If they match, recurse inward. At the first mismatch, try removing either end; no more removals are allowed afterward. An empty or single-element range is a palindrome.\r\n\r\nTime complexity: O(n) per test case.\r\nSpace complexity: O(n) recursion stack.\r\n",
+      "solution.cpp": "#include <iostream>\r\n#include <vector>\r\nusing namespace std;\r\n\r\nbool check(const vector<int>& values, int left, int right, int removed) {\r\n    if (left >= right) {\r\n        return true;\r\n    }\r\n    if (values[left] == values[right]) {\r\n        return check(values, left + 1, right - 1, removed);\r\n    }\r\n    if (removed == 1) {\r\n        return false;\r\n    }\r\n    return check(values, left + 1, right, 1) ||\r\n           check(values, left, right - 1, 1);\r\n}\r\n\r\nint main() {\r\n    int testCases;\r\n    cin >> testCases;\r\n    for (int test = 0; test < testCases; test++) {\r\n        int n;\r\n        cin >> n;\r\n        vector<int> values(n);\r\n        for (int i = 0; i < n; i++) {\r\n            cin >> values[i];\r\n        }\r\n        cout << (check(values, 0, n - 1, 0) ? \"YES\" : \"NO\") << '\\n';\r\n    }\r\n    return 0;\r\n}\r\n",
+      "input.txt": "5\r\n6\r\n1 2 3 2 9 1\r\n4\r\n1 2 3 4\r\n1\r\n7\r\n4\r\n1 2 2 1\r\n5\r\n1 3 2 4 1\r\n",
+      "expected.txt": "YES\r\nNO\r\nYES\r\nYES\r\nNO\r\n"
+    }
   }
 ]
