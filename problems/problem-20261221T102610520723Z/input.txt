@@ -1,0 +1,6 @@
+5
+abcda
+abc
+aab
+z
+banana
