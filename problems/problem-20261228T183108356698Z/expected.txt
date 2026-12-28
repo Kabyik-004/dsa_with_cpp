@@ -1,0 +1,5 @@
+aba
+abab
+z
+-1
+acac
